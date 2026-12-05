@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Side window",
+    "description": "Summons a window that slides out from the right edge and runs the DSH web UI inside it. It can follow the conversation open in the main DSH window, and a hotkey brings it up whenever you need it, without keeping the main DSH page open in front of you. Windows only for now."
+  }
+}
