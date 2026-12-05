@@ -54,8 +54,9 @@ function readConfig() {
   const fallback = {
     width: 460,
     autoHideOnBlur: true,
-    followMainSession: false,
+    followMainSession: true,
     alwaysOnTop: false,
+    autoShow: false,
     hotkey: DEFAULT_HOTKEY,
   }
   try {
@@ -711,6 +712,14 @@ function createWindow(url) {
   win.loadURL(url).then(() => log('url loaded')).catch((e) => log('load failed: ' + (e && e.message)))
   win.webContents.on('did-finish-load', injectStyle)
   win.webContents.once('did-finish-load', reportNotificationPermission)
+  // 「启动弹出」：勾上后 DSH 启动时直接滑出来；不勾就保持后台待命（= 0.4.1 起的行为）。
+  // 排在 injectStyle 之后注册，保证动画开始时页面底色已经被清过，不会闪一下白窗。
+  if (config.autoShow === true) {
+    win.webContents.once('did-finish-load', () => {
+      log('auto-show requested')
+      void showWindow('auto-show')
+    })
+  }
   // 把页面里带 [dsh-side-window] 前缀的日志转到 shell.log，排查「跟随切换对话」这类窗口内行为时用得上。
   // 事件签名跨 Electron 版本不同：老版 (event, level, message)，新版 (event, details)。
   win.webContents.on('console-message', (event, levelOrDetails, maybeMessage) => {

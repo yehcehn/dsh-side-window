@@ -1,6 +1,6 @@
 {
   "name": "dsh-side-window",
-  "version": "0.5.7",
+  "version": "0.5.8",
   "description": "Turn DeepSeek Harness into an edge-docked side window (self-written Electron shell plus an editable settings page). Windows only.",
   "license": "MIT",
   "type": "module",

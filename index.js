@@ -55,6 +55,28 @@ let openSeq = 0
  */
 const activeSession = { sessionId: '', at: 0 }
 
+/**
+ * 本宿主拉起的外壳句柄。
+ *
+ * 有句柄就直接杀：省掉一次同步 powershell 查命令行（实测 365–450ms，而且阻塞宿主事件循环）。
+ * 只有「上一个宿主留下的外壳」才需要走 pid 文件 + 命令行的冷路径。
+ */
+let shellChild = null
+
+/**
+ * 插件是否已被禁用 / 卸载 / 重载。
+ *
+ * 卸载后所有续命路径（Electron 下载完成、启动重试、排队中的重启）都必须停手，
+ * 否则会在卸载之后再拉一个外壳出来——那份外壳没人管，页面还连着旧端口和旧 token。
+ */
+let disposed = false
+
+/** apply 的代次：旧一代的 dispose 不得把新一代拉起的外壳杀掉。 */
+let applyGeneration = 0
+
+/** 重启串行队列：连点「保存并重启」只跑一次，不会撞出两个外壳。 */
+let restartChain = Promise.resolve()
+
 /** 把 unknown 异常压成一行文本。 */
 function messageOf(cause) {
   return cause instanceof Error ? cause.message : String(cause)
@@ -264,7 +286,7 @@ function autostartEnabled() {
  * @returns 开关是否打开。
  */
 function followMainSession() {
-  return readShellConfig().followMainSession === true
+  return readShellConfig().followMainSession !== false
 }
 
 /** 呼出热键的默认值：新建配置、或文件里的值不合法时用它兜底。 */
@@ -454,25 +476,61 @@ function isOurShell(pid) {
   }
 }
 
+/** 句柄还活着吗（没退出、也没被信号终止）。 */
+function shellChildAlive() {
+  return shellChild !== null && shellChild.exitCode === null && shellChild.signalCode === null
+}
+
+/**
+ * 串行执行一次「停旧 → 起新」。
+ *
+ * 前一个任务失败也要继续排后面的（否则一次异常会把重启队列永久卡死）；
+ * 队列只负责排队，结果原样交给调用方。
+ * @param task - 真正干活的任务。
+ * @returns 任务自身的 Promise。
+ */
+function enqueueRestart(task) {
+  const run = restartChain.then(task, task)
+  restartChain = run.then(
+    () => {},
+    () => {},
+  )
+  return run
+}
+
 /**
  * 关掉正在运行的侧栏外壳。
  *
  * 外壳只在启动时读一次 shell.json，所以改完设置必须重启它才生效。
- * 先验命令行再杀：pid 文件过期 + pid 被复用 = 杀掉别人的进程。
+ * 优先用手上的句柄直接杀（微秒级）；句柄不在了才回落到「pid 文件 + 命令行校验」的冷路径
+ * ——那条路上要同步起 powershell 查命令行，绝不能出现在热路径上。
  * @returns 是否真的杀掉了进程。
  */
 function stopShell() {
   let killed = false
-  try {
-    const pid = Number(readFileSync(join(FLAG_DIR, 'shell.pid'), 'utf8').trim())
-    if (isOurShell(pid)) {
-      execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' })
+  if (shellChildAlive()) {
+    try {
+      shellChild.kill()
       killed = true
-    } else if (Number.isFinite(pid) && pid > 0) {
-      console.warn('[dsh-side-window] stale shell.pid ' + pid + ', not our process; dropping it')
+    } catch {
+      /* 杀不动（已经退出）：交给下面的 pid 文件兜底 */
     }
-  } catch {
-    /* 进程早就没了，或者 pid 文件是旧的 */
+    // 句柄立刻丢掉：kill 之后进程还在退出，但这次停止是确定的，
+    // 不能让下一次 startShell 把「正在死」的外壳当成 already-running 而跳过拉起。
+    if (killed) shellChild = null
+  }
+  if (!killed) {
+    try {
+      const pid = Number(readFileSync(join(FLAG_DIR, 'shell.pid'), 'utf8').trim())
+      if (isOurShell(pid)) {
+        execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' })
+        killed = true
+      } else if (Number.isFinite(pid) && pid > 0) {
+        console.warn('[dsh-side-window] stale shell.pid ' + pid + ', not our process; dropping it')
+      }
+    } catch {
+      /* 进程早就没了，或者 pid 文件是旧的 */
+    }
   }
   try {
     rmSync(join(FLAG_DIR, 'shell.pid'), { force: true })
@@ -490,7 +548,11 @@ function stopShell() {
  * @returns 是否真的拉起了、以及没拉起的原因。
  */
 function startShell(retried = false) {
-  // pid 文件 + 命令行双重确认：桌宠也跑 electron.exe，pid 还会被复用
+  // 插件已经卸载：下载完成、启动重试都不能再续命
+  if (disposed) return { launched: false, reason: 'disposed' }
+  // 手上有活着的句柄：直接判「已在跑」，不用再去查 pid 文件与命令行
+  if (shellChildAlive()) return { launched: false, reason: 'already-running' }
+  // 句柄不在（上一个宿主留下的外壳）：pid 文件 + 命令行双重确认，桌宠也跑 electron.exe，pid 还会被复用
   const running = (() => {
     try {
       return isOurShell(Number(readFileSync(join(FLAG_DIR, 'shell.pid'), 'utf8').trim()))
@@ -522,11 +584,20 @@ function startShell(retried = false) {
   // 直接报 "Cannot find module 'electron'" 并退出（外壳就永远起不来）。显式剔除。
   const env = { ...process.env }
   delete env.ELECTRON_RUN_AS_NODE
+  // 不传 detached：外壳不需要活过宿主崩溃。非 detached 的 Windows 子进程会落进宿主进程的
+  // job 对象（宿主一退内核顺手杀掉），这是 owner 轮询之外的一层兜底；POSIX 没有这层，靠轮询。
   const child = spawn(found.exe, [SHELL_DIR, '--url-file', '--state-dir=' + FLAG_DIR], {
-    detached: true,
     stdio: 'ignore',
     windowsHide: true,
     env,
+  })
+  shellChild = child
+  child.once('error', (error) => {
+    if (shellChild === child) shellChild = null
+    console.warn('[dsh-side-window] shell spawn failed: ' + messageOf(error))
+  })
+  child.once('exit', () => {
+    if (shellChild === child) shellChild = null
   })
   child.unref()
   return { launched: true, reason: 'spawned', exe: found.exe }
@@ -545,6 +616,10 @@ export function apply(ctx) {
   }
 
   ensureStateDir()
+  // 插件重载会在同一个宿主进程里重新 apply：状态必须是这一代全新的，
+  // 否则上一次卸载留下的 disposed 会把新实例的启动路径全部挡住。
+  disposed = false
+  const gen = ++applyGeneration
 
   const send = (res, status, body) => {
     res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
@@ -622,6 +697,7 @@ export function apply(ctx) {
   )
 
   // 重启外壳：设置页「重启侧栏窗口」按钮用。杀旧进程 → 重写带 token 的地址 → 重新拉起。
+  // 整个动作进串行队列：连点两次不会出现「第二次杀掉第一次刚拉起的外壳」或两个外壳并存。
   ctx.effect(
     () =>
       ctx.webServer.register({
@@ -630,12 +706,29 @@ export function apply(ctx) {
         handler: async (req, res) => {
           if (rejectUnauthorized(req, res)) return
           try {
-            const killed = stopShell()
-            // 给 taskkill 一点时间收尾，否则新进程可能抢不到同一个窗口位置
-            await new Promise((resolve) => setTimeout(resolve, 400))
-            const file = writeShellUrl(ctx)
-            const start = startShell()
-            send(res, 200, { ok: true, killed, launched: start.launched, reason: start.reason, file, runtime: runtimeSnapshot() })
+            const result = await enqueueRestart(async () => {
+              // 排队期间插件可能已经被卸载：到点先确认这一代还活着，别替一个死掉的实例起外壳
+              if (disposed || gen !== applyGeneration) return { skipped: true }
+              const killed = stopShell()
+              // 给被杀的进程一点收尾时间，否则新进程可能抢不到同一个窗口位置
+              await new Promise((resolve) => setTimeout(resolve, 400))
+              if (disposed || gen !== applyGeneration) return { skipped: true }
+              const file = writeShellUrl(ctx)
+              const start = startShell()
+              return { killed, file, start }
+            })
+            if (result.skipped) {
+              send(res, 503, { ok: false, message: 'plugin disposed' })
+              return
+            }
+            send(res, 200, {
+              ok: true,
+              killed: result.killed,
+              launched: result.start.launched,
+              reason: result.start.reason,
+              file: result.file,
+              runtime: runtimeSnapshot(),
+            })
           } catch (error) {
             send(res, 500, { ok: false, message: error instanceof Error ? error.message : String(error) })
           }
@@ -761,12 +854,15 @@ export function apply(ctx) {
           if (rejectUnauthorized(req, res)) return
           const cfgFile = join(FLAG_DIR, 'shell.json')
           // `enabled` = 「DSH 启动时把外壳拉起来」：拉起来是收起的，屏幕上看不到、不抢焦点。
-          // 默认开启；只有显式关掉才不起进程。
+          // 默认开启；只有显式关掉才不起进程。0.5.8 起不再暴露到设置页。
+          // `autoShow` = 启动时是否直接滑出来：默认关，保持后台待命，按收拉快捷键才出来。
           const defaults = {
             enabled: true,
+            autoShow: false,
             width: 460,
             autoHideOnBlur: true,
-            followMainSession: false,
+            // 跟随对话默认开启（0.5.8 起）：主窗口换对话时侧栏跟着换，反方向不影响主窗口。
+            followMainSession: true,
             alwaysOnTop: false,
             // 呼出热键：默认 Ctrl+Shift+L，设置页可改。写 shell.json，外壳 500ms 轮询热切换。
             hotkey: DEFAULT_HOTKEY,
@@ -786,6 +882,7 @@ export function apply(ctx) {
               const normalized = hotkeyOr(config.hotkey)
               config.bgAlpha = clampBgAlpha(config.bgAlpha)
               config.forceTransparentLayers = config.forceTransparentLayers === true
+              config.autoShow = config.autoShow === true
               if (normalized !== config.hotkey) {
                 // 顺手写回文件：外壳是照着文件注册的，不写回就会出现「页面显示默认值、
                 // 外壳仍按坏值注册并失败」这种哑巴状态（改完文件外壳 500ms 内自己跟上）
@@ -930,6 +1027,22 @@ export function apply(ctx) {
     'dsh-side-window: runtime install route',
   )
 
+  // 插件被禁用 / 卸载 / 重载时，把外壳一起关掉。
+  //
+  // 不关会留下一个「没人管」的外壳：宿主还活着，外壳自己的 owner 轮询不会触发；页面继续连着
+  // 旧端口和旧 token，而重新启用时 startShell 又会因 shell.pid 还活着跳过拉起 —— 侧栏连不上。
+  // 正常 DSH 退出仍由外壳的 owner 轮询兜底（它比这里的 dispose 更早感知，也更可靠）。
+  ctx.effect(
+    () => () => {
+      // 重载是「先 dispose 旧实例，再 apply 新实例」：旧实例不能把新一代拉起的外壳杀掉
+      if (gen !== applyGeneration) return
+      disposed = true
+      const killed = stopShell()
+      console.warn('[dsh-side-window] plugin disposed; shell ' + (killed ? 'stopped' : 'was not running'))
+    },
+    'dsh-side-window: dispose shell',
+  )
+
   // 启动即拉起。apply 阶段端口常常还没 bind（getOrigin 会抛），所以按 500ms 重试，
   // 成功一次就停；30 次都失败只告警，不影响 DSH 本身。
   // 运行时缺失不算失败：ensureElectron 会在后台下载，装完自己再拉一次。
@@ -937,6 +1050,8 @@ export function apply(ctx) {
   if (process.env.DSH_SIDE_WINDOW_NO_AUTOSTART === '1') return
   let attempts = 0
   const boot = () => {
+    // 300ms 的延时里插件可能已经被卸载：卸载后不再续命
+    if (disposed || gen !== applyGeneration) return
     attempts += 1
     try {
       // 默认在后台准备：外壳起来后是收起的，屏幕上不会出现任何东西。

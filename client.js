@@ -743,7 +743,7 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { style: S.rowText },
-          h('span', null, '呼出快捷键'),
+          h('span', null, '收拉快捷键'),
           h(
             'span',
             { style: stateText === '' ? S.hint : { ...S.hint, color: C.danger } },
@@ -751,7 +751,7 @@ window.__ModuleLoader__.load({
               ? '请按下组合键（不含 Win 键）；Esc 取消'
               : stateText !== ''
                 ? stateText
-                : '显示 / 收起侧栏窗口。点「录制」可改，保存后立即生效；和别的程序撞车会注册失败。',
+                : '点击拉出/收起侧栏窗口。点击「录制」可进行自定义（组合键），保存后生效。',
           ),
         ),
         h(
@@ -1311,20 +1311,17 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { style: S.intro },
-          '把 DSH 变成一个贴在屏幕右侧的侧栏窗口。设置保存在本机的 shell.json：窗口宽度、点别处自动收起需要重启侧栏窗口才生效；「呼出快捷键」「窗口置顶」「跟随主窗口切换对话」保存后立即生效。',
+          '把 DSH 变成一个贴在屏幕右侧的侧栏窗口。设置保存在本机的 shell.json：窗口宽度、自动收起需要重启侧栏窗口才生效；「收拉快捷键」「窗口置顶」「跟随对话」保存后立即生效。',
         ),
         h(
           'div',
           { style: S.card },
           h(Toggle, {
-            label: '启动时在后台准备窗口',
-            hint:
-              'DSH 启动后窗口在后台待命：屏幕上看不到、不抢焦点，按 ' +
-              hotkeyText +
-              ' 滑出。关掉则启动时不起进程，只能靠「保存并重启」拉起。',
-            checked: config.enabled === true,
+            label: '启动弹出',
+            hint: '在启动时，自动弹出侧边框。',
+            checked: config.autoShow === true,
             disabled,
-            onChange: (next) => patch({ enabled: next }),
+            onChange: (next) => patch({ autoShow: next }),
           }),
           h('div', { style: { borderTop: '0.5px solid ' + C.border } }),
           h(HotkeyField, {
@@ -1342,19 +1339,19 @@ window.__ModuleLoader__.load({
             step: 10,
             value: width,
             disabled,
-            hint: '建议 380–560；超过屏幕宽度一半会压住左侧的会话列表。',
+            hint: '保存并重启后生效。',
             onChange: (next) => patch({ width: next }),
           }),
           h('div', { style: { borderTop: '0.5px solid ' + C.border } }),
           h(Slider, {
-            label: '画布不透明度',
+            label: '不透明度',
             display: bgPercent + ' %',
             min: 40,
             max: 100,
             step: 5,
             value: bgPercent,
             disabled,
-            hint: '只影响侧栏窗口的底色，文字和面板不动。拖动自动保存，侧栏约 1 秒内跟上；装了会铺不透明背景的插件时，透不出桌面是正常的。',
+            hint: '影响侧边窗口的底色。拖动1s后自动切换',
             onChange: (next) => {
               const value = next / 100
               patch({ bgAlpha: value })
@@ -1363,16 +1360,16 @@ window.__ModuleLoader__.load({
           }),
           h('div', { style: { borderTop: '0.5px solid ' + C.border } }),
           h(Toggle, {
-            label: '第三方背景层也变透明',
-            hint: '按结构识别 body 上铺满窗口、负层级的背景层（壁纸/外观插件挂的），把它们的透明度调成和上面「画布不透明度」一样——壁纸还在，只是变淡、桌面能透出来。关掉即恢复。对方升级换了结构可能就不再命中。保存后约 1 秒生效。',
+            label: '强制透明',
+            hint: '强制进行底色透明，可以解决其他插件导致的透明无效化，但效果不稳定，保存后1s左右生效。',
             checked: config.forceTransparentLayers === true,
             disabled,
             onChange: (next) => patch({ forceTransparentLayers: next }),
           }),
           h('div', { style: { borderTop: '0.5px solid ' + C.border } }),
           h(Toggle, {
-            label: '点别处自动收起',
-            hint: '侧栏窗口失去焦点时滑出屏幕；再按 ' + hotkeyText + ' 拉回来。重启侧栏窗口后生效。',
+            label: '自动收起',
+            hint: '侧边窗口在失去焦点时自动收起。保存并重启后生效',
             checked: config.autoHideOnBlur !== false,
             disabled,
             onChange: (next) => patch({ autoHideOnBlur: next }),
@@ -1380,16 +1377,16 @@ window.__ModuleLoader__.load({
           h('div', { style: { borderTop: '0.5px solid ' + C.border } }),
           h(Toggle, {
             label: '窗口置顶',
-            hint: '默认关闭：侧栏显示后自己排在最前，但会被别的应用的置顶窗口（悬浮视频、桌宠等）压住。打开后侧栏永远盖在其它窗口之上。保存后立即生效。',
+            hint: '置顶侧栏窗口，保存后生效。',
             checked: config.alwaysOnTop === true,
             disabled,
             onChange: (next) => patch({ alwaysOnTop: next }),
           }),
           h('div', { style: { borderTop: '0.5px solid ' + C.border } }),
           h(Toggle, {
-            label: '跟随主窗口切换对话',
-            hint: '在主窗口里换对话时，侧栏跟着换；在侧栏里换对话不会影响主窗口。保存后立即生效。',
-            checked: config.followMainSession === true,
+            label: '跟随对话',
+            hint: '侧栏窗口跟随主dsh切换对话，保存后生效。',
+            checked: config.followMainSession !== false,
             disabled,
             onChange: (next) => patch({ followMainSession: next }),
           }),

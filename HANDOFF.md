@@ -1,6 +1,6 @@
 # dsh-side-window 交接文档
 
-> 版本 **0.5.7** ｜ 更新 2026-12-04 ｜ 仅 Windows x64
+> 版本 **0.5.8** ｜ 更新 2026-12-05 ｜ 仅 Windows x64
 > **唯一维护文档**：现状、结构、设计要点、接线、验证、坑、待办都在这里。接手只看这一份。
 
 ![设置页](settings-page.png)
@@ -21,6 +21,7 @@
 | 外壳（Electron）随包分发、包内相对路径 | ✅ |
 | Electron 运行时自动定位 / 复用 dsh-pet 的 / 下载 | ✅ 端到端实测 |
 | 启动即后台待命，不弹窗、不抢焦点 | ✅ 0.4.1 起 |
+| 关 DSH / 关插件都自动关外壳 | ✅ 0.5.8 起（见第 4 节） |
 | 顶部工具条（固定 / 退出） | ✅ 0.5.6 起 |
 | 右键文件 / 链接 →「在侧边窗口打开」 | ✅ 0.5.7 起（见第 19 节；侧栏没在跑时点击无反应，不报错不启动） |
 | 路由鉴权（除 `/toggle`） | ✅ 实测 401/403 |
@@ -62,7 +63,7 @@ E:\deepseek work\dsh-side-window\       ← 插件包。目录名 = 包名 = 客
 
 - **宿主插件** `dsh-side-window`（`link:` 安装）跑在 DSH 进程里：路由、配置读写、拉起/重启外壳。
 - **外壳** `dsh-shell` 是独立 Electron 进程：无边框、贴右、**本身不着色**（窗口透明、页面画什么就是什么；默认**不置顶**，可在设置里打开「窗口置顶」），加载带 token 的 DSH 页面。窗口顶部正中有一条**我们自己的把手**（0.5.6，页面的 `shell.overlay` 里画的），展开是「固定 / 退出」两个图标键。
-- **生命周期跟 DSH 走**：外壳盯住宿主进程（`--owner-pid`，没传时用 `process.ppid`），宿主退出后最多 1 秒自己退出并清掉自己的 `shell.pid`；下次 DSH 启动由宿主重新拉起，拿的是新端口和新 token，不会留下连不上旧地址的死窗口。
+- **生命周期两头都管**：宿主侧的 `ctx.effect` 在插件被禁用 / 卸载 / 重载时直接关掉外壳（手上句柄直杀，微秒级，不等它退出）；外壳自己盯住宿主进程（`--owner-pid`，没传时用 `process.ppid`），宿主异常退出后最多 1 秒自己退出并清掉自己的 `shell.pid`。外壳不再是 detached 子进程，Windows 上还能吃到宿主 job 对象的内核兜底。下次 DSH 启动由宿主重新拉起，拿的是新端口和新 token，不会留下连不上旧地址的死窗口。
 - **侧栏窗口不弹系统通知**：主窗口和侧栏加载同一个页面、各跑一份 dsh-pet 客户端；dsh-pet 只按「本页是否可见且聚焦」决定弹不弹，不拦的话同一条「完成」会被两个页面各弹一次（侧栏隐藏时还会在你正看着主窗口时弹）。外壳把侧栏这个会话的 `notifications` 权限拒掉（页面里 `Notification.permission === 'denied'`，日志有 `notification permission=denied`），主窗口照常弹。
 - 两个窗口同页面同源，靠 **preload 标记**区分「主窗口 / 侧栏窗口」。
 
@@ -356,6 +357,7 @@ Get-Content "$env:USERPROFILE\.dsh\side-window\state\shell.log" -Tail 30
 | 窗口再也不自动收起 | `shell.log` | 找 `hold -> true` 之后有没有 `hold -> false`；`hideWindow()` 里已强制复位 |
 | 固定了还是被盖住 | `shell.log` | 有没有 `pinned -> true (topmost=true)`；对方也是置顶窗口时看谁最后被激活 |
 | 热键没反应 | `shell.log` + `hotkey.json` | `hotkey <组合> -> registered` 还是 `-> failed`；失败时 `hotkey.json` 的 `ok` 是 false，`message` 说明被谁占用/写法非法 |
+| 禁用再启用插件后侧栏没了 | DSH 终端日志 | `plugin disposed; shell stopped`（旧外壳被收掉，正常）；`autostart skipped: disposed` = 被闸门挡住，看坑 24 |
 | 启动后没有任何窗口 | — | 正常，按 `Ctrl+Shift+L`；仍无 → `shell.log` 有没有 `window created` |
 
 本机 `pnpm` 不在 PATH 上（桌面版自带），要跑 `pnpm pack/install` 用运行时里那份：
@@ -371,6 +373,7 @@ Get-Content "$env:USERPROFILE\.dsh\side-window\state\shell.log" -Tail 30
 - **多个主窗口**（例如同时开了 Edge 应用模式）时「后上报的为准」，不做仲裁。
 - **改宽度要重启外壳**（会闪一下）。
 - **DSH 退出后外壳最多 1 秒才消失**：靠 1s 一次的 `kill(pid, 0)` 轮询，不是系统事件；退出时窗口直接关，没有滑出动画。
+- **插件被禁用 / 卸载 / 重载时外壳由宿主直接杀掉**（0.5.8）：`ctx.effect` 的清理里走句柄直杀，没有滑出动画、也不等进程退出。重新启用后由新的 `apply` 重新拉起（新端口 + 新 token）。
 - **固定不跨重启**：工具条上的「固定」只活在外壳内存里，重启外壳或 DSH 后失效——这是刻意的，长期偏好请用设置页的「窗口置顶」和「点别处自动收起」。
 - **只关 DSH 主窗口、后台还在跑时侧栏不会关**：盯的是宿主进程，宿主还活着说明 web 服务和页面都还在。
 - **快速重启竞态**：宿主启动时只按 `shell.pid` 是否存活决定要不要拉起。若 DSH 重启得极快、旧外壳还在那 1 秒窗口里，这次启动会跳过拉起（旧外壳随后自己退出），需要再启动一次 DSH。实测 DSH 启动约 8 秒，正常撞不上；要彻底消除可加「启动对账」（`shell.owner` 记宿主 pid + url，不匹配就杀掉重开）。
@@ -410,6 +413,8 @@ Get-Content "$env:USERPROFILE\.dsh\side-window\state\shell.log" -Tail 30
 21. **两个窗口不是同一个进程，连 localStorage 都不通**：主窗口和侧栏是两个 Electron 应用（不同 userData、不同 origin 存储）。任何「主窗口 → 侧栏」的传递只能走「宿主路由 → 状态文件 → 外壳 IPC」这一条链，BroadcastChannel、storage 事件、`postMessage` 全部无效。
 22. **侧栏宽度 ≥ 768 时右栏会变成分栏而不是全屏**：DSH 的规则是 `autoFullscreen = viewportWidth < 768`（`ui-sidebar-right/src/client/shell/SidebarRight.tsx`）。默认 460 必然全屏，把宽度调到 900 就变成「聊天 + 预览」挤在一个窗口里 —— 这是宽度设置和这个功能的隐性耦合。
 23. **热路径上不要判断「外壳在不在」**：`isOurShell` 为了防误杀（pid 复用 + 桌宠也跑 electron.exe）会同步起 `powershell.exe Get-CimInstance` 查命令行，**实测 0.55 秒，而且 `execFileSync` 阻塞宿主事件循环**；它只该出现在「真要 taskkill」和「真要从头起一个外壳」的冷路径上。0.5.7 的第一版为了「没启动就顺手拉起」在右键路由里调了 `startShell()`，等于每点一次卡半秒、整机还顿一下。**最后一版直接取消了自动拉起**：不判断、不启动、不报错，没在跑就当成这次点击没发生 —— 比任何廉价探测都省事。
+24. **模块级 `disposed` 必须在新一次 apply 里复位**：插件「禁用再启用」是在同一个宿主进程里重新 apply，ESM 模块还是缓存的那一份；不复位的话新实例的启动路径会被上一次卸载留下的闸门全部挡住（现象：重新启用后侧栏永远不出现，日志里 `autostart skipped: disposed`）。配合 `applyGeneration` 代次判断，旧实例的 dispose 才不会误杀新一代拉起的外壳。
+25. **「本宿主拉起的外壳」和「上个宿主留下的外壳」要分开处理**：前者手上有 `ChildProcess` 句柄，`kill()` 微秒级；后者只能读 `shell.pid` + 命令行校验，那条路很贵。`stopShell()` 先看句柄，句柄不在才走冷路径 —— 不要为了图省事每次都读 pid 文件。
 
 ---
 
@@ -437,6 +442,7 @@ Get-Content "$env:USERPROFILE\.dsh\side-window\state\shell.log" -Tail 30
 | 2026-12-04 凌晨 | **0.5.5**：把 0.5.4 的「强制隐藏」改成「**调透明度**」（按 `bgAlpha` 设 `opacity`，不删元素）：壁纸保留、只是变淡，桌面透出来；开关改名「第三方背景层也变透明」 |
 | 2026-12-04 晚 | **0.5.6**：新增顶部工具条（`shell.overlay`，只在侧栏窗口渲染）：把手是一道扁平 ∧、底色全透明，点开翻成 ∨ 并摊开「固定 / 退出」；展开即**软固定**（`holdOpen`），关闭只有再点把手和点外面（**不接管 Esc**）。`pinned` 只活在外壳内存：不自动收起 + 置顶；置顶改为派生值 `effectiveTop()`，`watchLiveSettings` 不再直接写 `topMost`；收起时强制复位 `holdOpen`。通道走 preload `contextBridge` + `ipcMain.handle`（`pin:get/set`、`hold:set`、`hide`，全部校验 `event.sender`），改固定后广播回页面校正按钮状态 |
 | 2026-12-04 深夜 | **0.5.7**：新增「右键 → 在侧边窗口打开」，覆盖两类 target：`file`（@文件 chip、工具行、交付物、预览标题）与 `url`（Markdown 链接、web 工具行）。点击 → `POST /open-resource` → 宿主写 `open.json` → 外壳 120ms 拍子读到就滑出窗口并 `webContents.send` 请求 → 侧栏页面（必要时先 `uiWorkspace.openSession`）走 `sidebarRight.openResource`（文件）或 `openTabIn(sessionId, 'browser', …)`（链接）。侧栏宽 460 < 768，右栏自动全屏，所以内容铺满侧栏窗口、主窗口一点不占。**外壳没在跑时不做任何事**：不判断、不拉起、不报错，点击等于没发生（第一版曾为了「顺手拉起」在热路径上调 `startShell()`，把 `isOurShell` 的 0.55 秒同步 powershell 查询带进了每次点击，既慢又阻塞宿主事件循环；后来加的 30ms 拍子和 `shell.alive` 心跳也一并删掉了，重新回到「零新增定时器」） |
+| 2026-12-05 | **0.5.8**：生命周期对齐 dsh-pet。① **插件卸载清理**：`ctx.effect` 里在禁用 / 卸载 / 重载时直接关外壳（`plugin disposed; shell stopped`）；`disposed` 闸门挡住 Electron 下载完成、启动重试、排队重启这些「续命」路径；`applyGeneration` 代次保证旧实例的 dispose 不会误杀新一代拉起的外壳。② **句柄直杀**：`spawn` 时存下 `ChildProcess`，`stopShell()` 先看句柄，停止路径不再同步跑 450ms 的 `Get-CimInstance`；只有跨宿主遗留的外壳才走 pid + 命令行冷路径。③ **去掉 `detached: true`**：外壳落进宿主 job 对象，Windows 上多一层内核兜底（owner 轮询保留为 POSIX / 失效时的退路）。④ **`/restart` 串行队列**：连点「保存并重启」只跑一次，不会撞出两个外壳。⑤ **owner 轮询保持 1s**：`kill(pid,0)` 实测 1.3µs/次，没有优化的必要。**未做** `stopAndWait`：重启仍是「kill + sleep 400ms」 |
 
 ---
 
@@ -508,6 +514,9 @@ Select-String -Path "$env:USERPROFILE\.dsh\side-window\state\shell.log" -Pattern
 # 7) 「在侧边窗口打开」整条链（三条日志各一处，缺哪条就断在哪）
 Select-String -Path "$env:USERPROFILE\.dsh\side-window\state\shell.log" -Pattern "open request #|opened in side window" | Select-Object -Last 5
 Get-Content "$env:USERPROFILE\.dsh\side-window\state\open.json" -ErrorAction SilentlyContinue
+
+# 8) 插件卸载清理：在设置里禁用再启用本插件，外壳应在 1 秒内消失、启用后重新出现
+#    （DSH 终端里应有 plugin disposed; shell stopped 与 autostart ok 两条；没有第二条就是踩了坑 24）
 ```
 
 ---
