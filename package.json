@@ -1,0 +1,30 @@
+{
+  "name": "dsh-side-window",
+  "version": "0.5.7",
+  "private": true,
+  "description": "Turn DeepSeek Harness into an edge-docked side window (self-written Electron shell plus an editable settings page). Windows only.",
+  "type": "module",
+  "main": "index.js",
+  "os": ["win32"],
+  "exports": {
+    ".": { "default": "./index.js" },
+    "./client": { "default": "./client.js" },
+    "./package.json": "./package.json"
+  },
+  "files": ["index.js", "client.js", "cordis.patch.yml", "shell"],
+  "dependencies": {
+    "@electron-internal/extract-zip": "^1.0.5",
+    "@electron/get": "^5.1.0"
+  },
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "inject": [
+        "@deepseek-ai/dsh-client-connection",
+        "@deepseek-ai/dsh-client-ui-context-menu",
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
+      ],
+      "platform": "web"
+    }
+  }
+}

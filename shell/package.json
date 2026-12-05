@@ -1,0 +1,7 @@
+{
+  "name": "dsh-shell",
+  "version": "0.1.0",
+  "private": true,
+  "description": "自写的极简 DSH 外壳：无边框、贴右边缘、可滑出收起的侧栏窗口。",
+  "main": "main.js"
+}
