@@ -1,11 +1,17 @@
 {
   "name": "dsh-side-window",
   "version": "0.5.7",
-  "private": true,
   "description": "Turn DeepSeek Harness into an edge-docked side window (self-written Electron shell plus an editable settings page). Windows only.",
+  "license": "MIT",
   "type": "module",
   "main": "index.js",
   "os": ["win32"],
+  "homepage": "https://github.com/yechehn/dsh-side-window#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yechehn/dsh-side-window.git"
+  },
+  "keywords": ["dsh-plugin", "deepseek-harness", "side-window", "electron"],
   "exports": {
     ".": { "default": "./index.js" },
     "./client": { "default": "./client.js" },
