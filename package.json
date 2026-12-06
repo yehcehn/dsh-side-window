@@ -15,9 +15,11 @@
   "exports": {
     ".": { "default": "./index.js" },
     "./client": { "default": "./client.js" },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./icon": "./icon.svg",
+    "./locale/*.json": "./locale/*.json"
   },
-  "files": ["index.js", "client.js", "cordis.patch.yml", "shell"],
+  "files": ["index.js", "client.js", "cordis.patch.yml", "shell", "locale", "docs", "icon.svg"],
   "dependencies": {
     "@electron-internal/extract-zip": "^1.0.5",
     "@electron/get": "^5.1.0"
