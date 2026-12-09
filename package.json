@@ -1,31 +1,52 @@
-﻿{
+{
   "name": "dsh-side-window",
-  "version": "0.5.8",
+  "version": "0.5.9",
   "description": "Turn DeepSeek Harness into an edge-docked side window (self-written Electron shell plus an editable settings page). Windows only.",
   "license": "MIT",
   "type": "module",
   "main": "index.js",
-  "os": ["win32"],
+  "os": [
+    "win32"
+  ],
   "homepage": "https://github.com/yehcehn/dsh-side-window#readme",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/yehcehn/dsh-side-window.git"
   },
-  "keywords": ["dsh-plugin", "deepseek-harness", "side-window", "electron"],
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "side-window",
+    "electron"
+  ],
   "exports": {
-    ".": { "default": "./index.js" },
-    "./client": { "default": "./client.js" },
+    ".": {
+      "default": "./index.js"
+    },
+    "./client": {
+      "default": "./client.js"
+    },
     "./package.json": "./package.json",
     "./icon": "./icon.svg",
     "./locale/*.json": "./locale/*.json"
   },
-  "files": ["index.js", "client.js", "cordis.patch.yml", "shell", "locale", "docs", "icon.svg"],
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "shell",
+    "locale",
+    "docs",
+    "icon.svg"
+  ],
   "dependencies": {
     "@electron-internal/extract-zip": "^1.0.5",
     "@electron/get": "^5.1.0"
   },
   "dsh": {
-    "bundle": { "patch": "./cordis.patch.yml" },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
     "client": {
       "inject": [
         "@deepseek-ai/dsh-client-connection",
